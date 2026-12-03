@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('desk', {
   syncCourierAreas: call('courier:syncAreas'),
   exportCourierSheet: call('courier:export'),
   sendToCourier: call('courier:send'),
+  trackCourierStates: call('courier:trackStates'),
 
   listOrders: call('orders:list'),
   refreshOrders: call('orders:refresh'),
@@ -38,6 +39,13 @@ contextBridge.exposeInMainWorld('desk', {
   reloadWindow: call('app:reload'),
   getLoginItem: call('app:getLoginItem'),
   setLoginItem: call('app:setLoginItem'),
+
+  applyLifecycle: call('lifecycle:apply'),
+  ordersByNumbers: call('orders:byNumbers'),
+  restockOrders: call('lifecycle:restock'),
+  openStatement: call('statement:open'),
+  settleFromStatement: call('statement:settle'),
+  exportReport: call('reports:export'),
 
   listProducts: call('products:list'),
   createMessageOrder: call('orders:createMessageOrder'),

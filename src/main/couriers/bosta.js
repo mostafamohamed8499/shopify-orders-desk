@@ -6,6 +6,9 @@
  *   test          GET  /pickup-locations
  *   areas         GET  /cities/getAllDistricts?countryId=<Egypt>
  *   create        POST /deliveries?apiVersion=1   type 10 = Deliver; dropOffAddress needs city + districtId
+ *   track         GET  /deliveries/business/<trackingNumber>   data.state = { code, value }, data.type = { code, value }
+ * State codes (docs.bosta.co, "Get Shipment Status via Webhook"): 45 Delivered, 46 Returned to business,
+ * 47 Exception, 48 Terminated, 49 Canceled, 100 Lost, 101 Damaged; the rest are on the way.
  * Responses are { success, message, errorCode?, data }.
  */
 'use strict';
@@ -43,6 +46,39 @@ async function call(apiKey, method, path, body, { timeoutMs = 30000, fetchImpl =
     throw new Error(t('بوسطة: {msg}', { msg: (json && json.message) || 'HTTP ' + res.status }));
   }
   return json.data;
+}
+
+const DELIVERED = 45;
+const RETURNED_TO_BUSINESS = 46;
+const CLOSED = new Set([48, 49, 100, 101, 104]); // terminated, canceled, lost, damaged, archived
+
+/**
+ * What a Bosta delivery state means for the order, or null when there is nothing to mark yet:
+ * 'delivered' (delivered to the customer) or 'returned' (back with the business, or on its way back).
+ * The app only suggests; the user confirms before anything is written to Shopify.
+ */
+function suggestFromState(d) {
+  const code = Number(d && d.state && d.state.code);
+  const type = String((d && d.type && (d.type.value || d.type.code)) || (d && d.type) || '');
+  const isReturnLeg = /rto|return/i.test(type);
+  if (code === RETURNED_TO_BUSINESS) return 'returned';
+  if (code === DELIVERED) return isReturnLeg ? 'returned' : 'delivered';
+  if (isReturnLeg && !CLOSED.has(code)) return 'returned';
+  return null;
+}
+
+/** Runs fn over items, `limit` at a time, keeping the order. */
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
 function splitName(full) {
@@ -86,6 +122,29 @@ module.exports = {
    *      itemsCount, description, notes }, cfg: { apiKey, allowOpen }
    * Never retried: if Bosta doesn't answer, the delivery may still exist on their side.
    */
+  /**
+   * Current state of existing deliveries: [{ tracking, code, value, type, suggest } | { tracking, error }].
+   * Read-only; one GET per tracking number, 4 at a time.
+   */
+  async trackStates({ apiKey }, trackingNumbers, opts) {
+    return mapLimit(trackingNumbers, 4, async (tracking) => {
+      try {
+        const d = await call(apiKey, 'GET', `/deliveries/business/${encodeURIComponent(tracking)}`, null, opts);
+        return {
+          tracking,
+          code: Number(d && d.state && d.state.code) || 0,
+          value: (d && (d.maskedState || (d.state && d.state.value))) || '',
+          type: String((d && d.type && d.type.value) || ''),
+          suggest: suggestFromState(d),
+        };
+      } catch (e) {
+        return { tracking, error: e.message };
+      }
+    });
+  },
+
+  suggestFromState,
+
   async createShipment(cfg, s, opts) {
     if (!s.area || !s.area.districtId) throw new Error(t('اختار منطقة بوسطة للأوردر'));
     if (!(s.cod >= 0) || s.cod > MAX_COD) throw new Error(t('بوسطة بتحصّل لحد {max} جنيه بس', { max: MAX_COD }));

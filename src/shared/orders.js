@@ -7,12 +7,16 @@
     awaiting: 'بانتظار العربون',
     deposit: 'تم دفع العربون',
     shipped: 'تم الشحن',
+    delivered: 'اتسلّم',
+    returned: 'مرتجع',
     cancelled: 'ملغي',
   };
   const STATUS_NO_DEPOSIT = {
     awaiting: 'جديد',
     deposit: 'مؤكد',
     shipped: 'تم الشحن',
+    delivered: 'اتسلّم',
+    returned: 'مرتجع',
     cancelled: 'ملغي',
   };
   const statusLabels = (settings) => (num(settings && settings.depositPerPiece) > 0 ? STATUS : STATUS_NO_DEPOSIT);
@@ -47,6 +51,9 @@
 
   function orderStatus(o) {
     if (o.cancelledAt) return 'cancelled';
+    // after shipping: returned / delivered (see lifecycle.js; tags are only ever added)
+    if (hasTag(o, 'returned')) return 'returned';
+    if (hasTag(o, 'delivered')) return 'delivered';
     if (hasTag(o, 'shipped')) return 'shipped';
     if (depositAmount(o) > 0 || isFullyPaid(o) || hasTag(o, 'confirmed')) return 'deposit';
     return 'awaiting';

@@ -41,6 +41,7 @@ const DEFAULTS = {
   shippingRates: {},
   // Courier
   courierName: '',
+  returnsChaseDays: 7, // returns on the way back longer than this are shown in red
   courierMode: 'manual', // 'manual' = Excel sheet, 'api' = send through the courier's API
   courierProvider: 'bosta',
   courierApiKey: '',

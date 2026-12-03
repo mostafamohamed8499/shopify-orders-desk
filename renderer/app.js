@@ -43,7 +43,13 @@ const esc = (s) =>
 const PROVINCES = A.PROVINCE_LIST.map(([code, ar]) => [code, ar]);
 // Governorate as shown in the interface (keys and data stay Arabic).
 const GOV_EN = new Map(A.PROVINCE_LIST.map(([, ar, en]) => [A.normalizeArabic(ar), en.charAt(0) + en.slice(1).toLowerCase().replace(/(\s|-)(\w)/g, (m, s, ch) => s + ch.toUpperCase())]));
-const govName = (ar) => (I.isEn() && GOV_EN.get(A.normalizeArabic(ar))) || ar;
+/** Governorate for display: English in the English interface; Shopify's English province names in Arabic otherwise. */
+const GOV_AR = new Map(A.PROVINCE_LIST.map(([, ar]) => [A.normalizeArabic(ar), ar]));
+const govName = (v) => {
+  if (I.isEn()) return GOV_EN.get(A.normalizeArabic(v)) || v;
+  if (v && /^[\x00-\x7F]+$/.test(v)) return GOV_AR.get(A.resolveProvince(v, '')) || v;
+  return v;
+};
 
 const state = {
   orders: new Map(),
@@ -227,6 +233,7 @@ function editingIn(el) {
 
 function upsertOrders(list) {
   for (const o of list) state.orders.set(o.id, o);
+  updateAfterShip();
   renderOrders();
   if (state.openId && list.some((o) => o.id === state.openId)) {
     if (editingIn($('#drawer'))) state.drawerStale = true;
@@ -258,7 +265,7 @@ function filteredOrders() {
 }
 
 function renderTabs() {
-  const counts = { awaiting: 0, deposit: 0, shipped: 0, cancelled: 0, all: state.orders.size };
+  const counts = { awaiting: 0, deposit: 0, shipped: 0, delivered: 0, returned: 0, cancelled: 0, all: state.orders.size };
   for (const o of state.orders.values()) counts[S.orderStatus(o)]++;
   const step = (k) =>
     `<button data-f="${k}" class="step ${k}${state.filter === k ? ' active' : ''}" aria-pressed="${state.filter === k}">
@@ -266,8 +273,8 @@ function renderTabs() {
   const side = (k, l) =>
     `<button data-f="${k}" class="side${state.filter === k ? ' active' : ''}" aria-pressed="${state.filter === k}">${l} <span class="num">${counts[k]}</span></button>`;
   $('#statusTabs').innerHTML =
-    `<div class="steps">${step('awaiting')}<i class="link"></i>${step('deposit')}<i class="link"></i>${step('shipped')}</div>
-     <div class="sides">${side('cancelled', labels().cancelled)}${side('all', 'الكل')}</div>`;
+    `<div class="steps">${step('awaiting')}<i class="link"></i>${step('deposit')}<i class="link"></i>${step('shipped')}<i class="link"></i>${step('delivered')}</div>
+     <div class="sides">${side('returned', labels().returned)}${side('cancelled', labels().cancelled)}${side('all', 'الكل')}</div>`;
 }
 
 function renderOrders() {
@@ -281,7 +288,7 @@ function renderOrders() {
       const exported = isExported(o);
       return `<tr data-id="${esc(o.id)}" class="${state.newIds.has(o.id) ? 'new' : ''}">
         <td class="chk"><input type="checkbox" data-chk="${esc(o.id)}" ${state.selected.has(o.id) ? 'checked' : ''}></td>
-        <td><span class="ordname">${esc(o.name)}</span>${o.tags.includes('whatsapp-order') ? ' <span class="srcchip">رسايل</span>' : ''}</td>
+        <td><span class="ordname">${esc(o.name)}</span>${o.tags.includes('whatsapp-order') ? ' <span class="srcchip">رسايل</span>' : ''}${refuserChip(o)}</td>
         <td class="num muted">${esc(fmtDate(o.createdAt))}</td>
         <td class="clip" title="${esc([o.customerName, [o.city, o.province].filter(Boolean).join(' - ')].filter(Boolean).join('\n'))}"><span class="who">${esc(o.customerName) || '—'}</span><span class="where">${esc(o.city)}</span></td>
         <td class="num" dir="ltr">${esc(S.localPhone(o.phone))}</td>
@@ -333,6 +340,7 @@ function renderDrawer() {
       <button class="ghost icon close" id="dClose" aria-label="قفل"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </header>
     <div class="body">
+      ${drawerRiskHtml(o)}
       <div class="card">
         <h3>العميل</h3>
         <dl class="kv">
@@ -377,12 +385,14 @@ function renderDrawer() {
           ${st === 'deposit' ? '<button class="primary" id="dShip">تم الشحن</button>' : ''}
         </div>
       </div>
+      ${drawerLifecycleHtml(o)}
       <div class="card">
         <h3>التاجات</h3>
         <div class="tagslist" data-no-i18n>${o.tags.map((t) => `<span>${esc(t)}</span>`).join('') || '—'}</div>
       </div>
     </div>`;
 
+  wireDrawerLifecycle(d, o);
   if (!g.none) $('#dArea', d).appendChild(
     areaCombo({
       value: g.area,
@@ -747,6 +757,7 @@ function applyBranding() {
   $('#navCourier').textContent = s.courierName ? t('الشحن ({courier})', { courier: s.courierName }) : t('الشحن');
   $('#bulkExport').textContent = t('إرسال لـ {courier}', { courier: courierName() });
   $('#ncDepositWrap').classList.toggle('hidden', !depositOn());
+  $('#trackStates').classList.toggle('hidden', !isApiMode());
 }
 
 function fillAppearance() {
@@ -807,6 +818,7 @@ function fillSettings() {
   $('#sLabelNotes').value = s.labelNotes || '';
   $('#sSound').checked = !!s.sound;
   $('#sWaTemplate').value = s.whatsappTemplate || S.DEFAULT_WHATSAPP_TEMPLATE;
+  $('#sChaseDays').value = s.returnsChaseDays ?? 7;
   fillAppearance();
   fillCourier();
   renderRates();
@@ -1001,6 +1013,8 @@ function showView(name) {
   $$('.sidebar nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
   if (name === 'export') renderExport();
+  if (name === 'returns') renderReturns();
+  if (name === 'settle') { renderSettle(); renderStatement(); }
   if (name === 'new') { loadProducts(); renderTotals(); }
   if (name === 'settings') fillSettings();
 }
@@ -1086,6 +1100,8 @@ function wire() {
   $('#sAuthMode').onchange = toggleAuthFields;
   $('#sSaveShopify').onclick = (e) => saveSettings(e.target, shopifyFields());
   $('#sSave').onclick = (e) => saveSettings(e.target, storeFields());
+  $('#sSave2').onclick = (e) => saveSettings(e.target, { returnsChaseDays: $('#sChaseDays').value });
+  wireAfterShip();
   $('#sTest').onclick = (e) =>
     busy(e.target, async () => {
       const shop = await api('testConnection');

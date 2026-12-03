@@ -18,6 +18,12 @@ A desktop app (macOS and Windows) for running a Shopify store's orders day to da
 - **Area matching.** When the courier has an area list (from the API or from the sheet's dropdown), the app guesses each order's area from its address, and you can correct it.
 - **Your brand.** Upload your logo and choose the app color and light, dark or system mode.
 - **Arabic or English.** Switch the whole interface from the sidebar or Settings; English uses a left-to-right layout. The WhatsApp message and the printed label stay as you write them.
+- **After shipping.** Mark orders delivered, returned (with a reason), returned parcel received back, and cash settled by the courier. States only move in order, and cancelled orders are skipped.
+- **Returns.** Returns on the way back and received, days since each return (red after the number of days set in Settings), the return rate for the last 30 or 90 days, the governorates with the most returns and the top reasons. When a return is received back, the app can put its pieces back in stock at your primary location (never twice for the same order).
+- **Settlement.** What the courier owes you: delivered orders not settled yet, the total and the oldest one. Mark them settled with a date and transfer reference, or import the courier's statement (Excel or CSV): the app matches each line by order number or phone and shows what matches, what differs and what it can't find before you confirm.
+- **Update statuses (API mode).** One click asks the courier where each shipment is and suggests which orders to mark delivered or returned. Nothing is written until you confirm.
+- **Repeat refusers.** An order whose phone number already has a refused or unreachable return gets a red warning in the list and in the order.
+- **Excel reports** of returns and settlements for a date range.
 - **Shipping prices** per governorate (and per area, when the courier has an area list) fill in automatically on message orders.
 
 Egypt is the supported country for now: phone numbers, governorates and Bosta.
@@ -32,8 +38,9 @@ Egypt is the supported country for now: phone numbers, governorates and Bosta.
    - **App URL**: any URL; the app doesn't use it. Turn off **Embed app in Shopify admin**.
    - **Scopes**:
      ```
-     read_orders,write_orders,read_draft_orders,write_draft_orders,read_products,read_payment_terms,write_payment_terms
+     read_orders,write_orders,read_draft_orders,write_draft_orders,read_products,read_payment_terms,write_payment_terms,read_inventory,write_inventory,read_locations
      ```
+     `read_inventory`, `write_inventory` and `read_locations` are only used to put returned pieces back in stock; everything else works without them.
    - **Release** the version.
 4. Under **API access requests → Protected customer data**, request **Name**, **Phone**, **Address** and **Email**. Without them Shopify returns empty customer details.
 5. **Install** the app on your store, then copy the **Client ID** and **Client secret** from **Settings**.
@@ -82,6 +89,10 @@ The builds are not code-signed. On macOS, right-click the app and choose **Open*
 | tag `whatsapp-order` | created in the app as a message order |
 | metafield `orders_desk.courier_area` | the courier area chosen for the order |
 | metafield `orders_desk.tracking_number` | the courier's tracking number (API mode) |
+| tag `delivered` + `orders_desk.delivered_at` | delivered and paid |
+| tag `returned` + `orders_desk.return_reason`, `orders_desk.returned_at` | returned; reason is `refused`, `unreachable`, `wrong_address`, `exchange` or `other` |
+| tag `return-received` + `orders_desk.return_received_at` | the returned parcel is back with you; `orders_desk.restocked = true` once its pieces are back in stock |
+| tag `cod-settled` + `orders_desk.settled_at`, `orders_desk.settlement_ref` | the courier transferred the money |
 
 Tags are only ever added, never removed.
 
@@ -91,7 +102,7 @@ Arabic is the source text. English lives in `src/shared/strings-en.js`, keyed by
 
 ## Adding a courier API
 
-Create `src/main/couriers/<name>.js` exporting `id`, `name`, `nameAr`, `needsArea`, `test(cfg)`, `areas(cfg)` and `createShipment(cfg, shipment)` (see `bosta.js`), then add it to `src/main/couriers/index.js`. Area labels written as ` ( governorate ) area` work with the area matcher out of the box.
+Create `src/main/couriers/<name>.js` exporting `id`, `name`, `nameAr`, `needsArea`, `test(cfg)`, `areas(cfg)` and `createShipment(cfg, shipment)` (see `bosta.js`), then add it to `src/main/couriers/index.js`. Optionally export `trackStates(cfg, trackingNumbers)` to enable **Update statuses**: return `{ tracking, suggest }` per shipment, where `suggest` is `'delivered'`, `'returned'` or `null`. Area labels written as ` ( governorate ) area` work with the area matcher out of the box.
 
 ## Development
 
@@ -127,6 +138,11 @@ MIT. The bundled IBM Plex Sans Arabic fonts are under the [SIL Open Font License
   - **API:** لو شركة الشحن عندها API، البرنامج بيعمل الشحنة عندهم على طول ويكتب رقم التتبع على الأوردر في Shopify. **بوسطة** مدعومة دلوقتي.
   - **شيت Excel:** لو مالهاش API، ارفع شيت الرفع الفاضي بتاع الشركة. البرنامج بيقرا الأعمدة وقايمة المناطق منه، وبيخمّن كل عمود بيتملي بإيه (وتقدر تغيّره)، وبيطلع الشيت بنفس شكل الشركة بالظبط.
 - **الشكل:** اللوجو، ولون البرنامج، وفاتح أو غامق أو زي الجهاز.
+- **بعد الشحن:** «اتسلّم»، «مرتجع» بالسبب، «اتستلم المرتجع»، و«اتحصّل» لما شركة الشحن تحوّل الفلوس. الحالات بتمشي بالترتيب، والأوردر الملغي مبيتعلّمش.
+- **المرتجعات:** اللي في الطريق واللي رجع، وعدد الأيام من ساعة ما رجع (بالأحمر بعد المدة اللي في الإعدادات)، ونسبة المرتجع في آخر 30 أو 90 يوم، وأكتر المحافظات والأسباب. ولما المرتجع يوصلك تقدر ترجّع القطع للمخزون في Shopify.
+- **التحصيل:** الفلوس اللي على شركة الشحن، وتعلّم الأوردرات «اتحصّل» بالتاريخ ورقم التحويل، أو تستورد كشف حساب الشركة (Excel أو CSV) والبرنامج يطابقه برقم الأوردر أو الموبايل قبل ما تأكد.
+- **تحديث الحالات (لو الربط بالـ API):** زرار بيسأل شركة الشحن عن كل شحنة، ويقترح الأوردرات اللي تتعلّم «اتسلّم» أو «مرتجع»، ومفيش حاجة بتتكتب غير لما تأكد.
+- **تنبيه العميل اللي رجّع قبل كده:** لو نفس الموبايل عليه مرتجع «رفض الاستلام» أو «مش بيرد»، بيظهر تنبيه أحمر.
 - **عربي أو إنجليزي:** تغيّر لغة البرنامج كله من زرار في الجنب أو من الإعدادات.
 
 ### التشغيل

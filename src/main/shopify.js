@@ -1,6 +1,8 @@
 /* Shopify Admin GraphQL client: client-credentials token (auto refresh) or shpat_ token fallback. */
 'use strict';
+const crypto = require('crypto');
 const { t } = require('../shared/i18n');
+const { METAFIELD_TYPES } = require('../shared/lifecycle');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -15,6 +17,13 @@ const ORDER_FIELDS = `
   lineItems(first: 50) { nodes { title variantTitle quantity currentQuantity sku originalUnitPriceSet { shopMoney { amount } } } }
   courierArea: metafield(namespace: "orders_desk", key: "courier_area") { value }
   tracking: metafield(namespace: "orders_desk", key: "tracking_number") { value }
+  deliveredAt: metafield(namespace: "orders_desk", key: "delivered_at") { value }
+  returnReason: metafield(namespace: "orders_desk", key: "return_reason") { value }
+  returnedAt: metafield(namespace: "orders_desk", key: "returned_at") { value }
+  returnReceivedAt: metafield(namespace: "orders_desk", key: "return_received_at") { value }
+  settledAt: metafield(namespace: "orders_desk", key: "settled_at") { value }
+  settlementRef: metafield(namespace: "orders_desk", key: "settlement_ref") { value }
+  restocked: metafield(namespace: "orders_desk", key: "restocked") { value }
   paymentTerms { paymentTermsType paymentTermsName }
 `;
 
@@ -56,6 +65,13 @@ function normalizeOrder(n) {
     items,
     courierArea: n.courierArea?.value || '',
     tracking: n.tracking?.value || '',
+    deliveredAt: n.deliveredAt?.value || '',
+    returnReason: n.returnReason?.value || '',
+    returnedAt: n.returnedAt?.value || '',
+    returnReceivedAt: n.returnReceivedAt?.value || '',
+    settledAt: n.settledAt?.value || '',
+    settlementRef: n.settlementRef?.value || '',
+    restocked: n.restocked?.value === 'true',
     paymentTerms: n.paymentTerms?.paymentTermsType || '',
   };
 }
@@ -178,6 +194,17 @@ class ShopifyClient {
     return out;
   }
 
+  /** Orders by number (e.g. from a courier statement): "1023" → #1023. */
+  async ordersByNumbers(numbers) {
+    const clean = [...new Set(numbers.map((n) => String(n).replace(/\D/g, '')).filter(Boolean))];
+    const out = [];
+    for (let i = 0; i < clean.length; i += 25) {
+      const q = clean.slice(i, i + 25).map((n) => `name:#${n}`).join(' OR ');
+      out.push(...(await this.ordersByQuery(q)));
+    }
+    return out;
+  }
+
   async order(id) {
     const [o] = await this.ordersByIds([id]);
     if (!o) throw new Error(t('الأوردر مش موجود في Shopify'));
@@ -209,6 +236,90 @@ class ShopifyClient {
 
   setCourierArea(orderId, area) {
     return this.setOrderFields(orderId, { courier_area: area });
+  }
+
+  /** Write orders_desk.* metafields on an order: { key: value } with types from lifecycle.METAFIELD_TYPES. */
+  async setOrderMetafields(orderId, values) {
+    const metafields = Object.entries(values).map(([key, value]) => ({
+      ownerId: orderId,
+      namespace: 'orders_desk',
+      key,
+      type: METAFIELD_TYPES[key] || 'single_line_text_field',
+      value: String(value),
+    }));
+    if (!metafields.length) return;
+    const d = await this.graphql(
+      `mutation($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { metafields { id } userErrors { field message code } } }`,
+      { m: metafields }
+    );
+    ShopifyClient.userErrors(d.metafieldsSet, t('حفظ بيانات الأوردر'));
+  }
+
+  /**
+   * Apply one lifecycle step (from lifecycle.planAction): metafields first, then the tag.
+   * The tag is the state, so if the metafields fail nothing has changed.
+   */
+  async applyLifecycle(orderId, plan) {
+    await this.setOrderMetafields(orderId, plan.metafields || {});
+    if (plan.tags && plan.tags.length) await this.addTags(orderId, plan.tags);
+  }
+
+  /** The store's primary location (where returned pieces go back). Cached per client. */
+  async primaryLocation() {
+    if (!this._location) {
+      const d = await this.graphql(`{ location { id name } }`);
+      if (!d.location) throw new Error(t('مش لاقي المخزن الأساسي في Shopify'));
+      this._location = d.location;
+    }
+    return this._location;
+  }
+
+  /**
+   * Put an order's pieces back in stock at the primary location. Idempotent twice over:
+   * an order whose orders_desk.restocked metafield is true is skipped, and the inventory change carries
+   * an idempotency key derived from the order id, so a retry after a failure never adds twice.
+   * Returns the number of pieces added back.
+   */
+  async restockOrder(orderId) {
+    const d = await this.graphql(
+      `query($id: ID!) { order(id: $id) {
+        id name restocked: metafield(namespace: "orders_desk", key: "restocked") { value }
+        lineItems(first: 100) { nodes { currentQuantity variant { inventoryItem { id tracked } } } }
+      } }`,
+      { id: orderId }
+    );
+    const o = d.order;
+    if (!o) throw new Error(t('الأوردر مش موجود في Shopify'));
+    if (o.restocked?.value === 'true') return { pieces: 0, already: true };
+    const perItem = new Map();
+    for (const li of o.lineItems.nodes) {
+      const item = li.variant?.inventoryItem;
+      if (!item || !item.tracked || !(li.currentQuantity > 0)) continue;
+      perItem.set(item.id, (perItem.get(item.id) || 0) + li.currentQuantity);
+    }
+    let pieces = 0;
+    if (perItem.size) {
+      const loc = await this.primaryLocation();
+      const key = uuidFrom(`orders-desk-restock:${orderId}`);
+      const r = await this.graphql(
+        `mutation($input: InventoryAdjustQuantitiesInput!, $key: String!) {
+          inventoryAdjustQuantities(input: $input) @idempotent(key: $key) { userErrors { field message } inventoryAdjustmentGroup { createdAt } }
+        }`,
+        {
+          key,
+          input: {
+            reason: 'restock',
+            name: 'available',
+            referenceDocumentUri: `gid://shopify/Order/${String(orderId).split('/').pop()}`,
+            changes: [...perItem].map(([inventoryItemId, delta]) => ({ inventoryItemId, locationId: loc.id, delta, changeFromQuantity: null })),
+          },
+        }
+      );
+      ShopifyClient.userErrors(r.inventoryAdjustQuantities, t('إرجاع القطع للمخزون'));
+      pieces = [...perItem.values()].reduce((a, b) => a + b, 0);
+    }
+    await this.setOrderMetafields(orderId, { restocked: 'true' });
+    return { pieces, already: false };
   }
 
   async products() {
@@ -295,4 +406,10 @@ class ShopifyClient {
   }
 }
 
-module.exports = { ShopifyClient, normalizeOrder, ORDER_FIELDS };
+/** Deterministic UUID-shaped key from a string (same input → same key), for @idempotent. */
+function uuidFrom(s) {
+  const h = crypto.createHash('sha1').update(s).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h[16], 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+module.exports = { ShopifyClient, normalizeOrder, ORDER_FIELDS, uuidFrom };
