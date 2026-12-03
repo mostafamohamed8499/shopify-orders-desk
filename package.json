@@ -1,0 +1,84 @@
+{
+  "name": "shopify-orders-desk",
+  "productName": "Orders Desk",
+  "version": "1.0.0",
+  "description": "Desktop orders desk for Shopify stores: order pipeline, WhatsApp confirmations, shipping labels, and courier export (Excel template or API).",
+  "main": "main.js",
+  "author": "Orders Desk contributors",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/run-tests.js",
+    "preview": "node test/build-preview.js",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "dist": "electron-builder --mac --win --publish never",
+    "icons": "node scripts/make-icons.js"
+  },
+  "dependencies": {
+    "jszip": "^3.10.1"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "io.github.mostafamohamed8499.ordersdesk",
+    "productName": "Orders Desk",
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "renderer/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.business",
+      "identity": null,
+      "icon": "assets/icon.icns"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Orders Desk",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeaderIcon": "assets/icon.ico"
+    },
+    "dmg": {
+      "icon": "assets/icon.icns"
+    },
+    "asarUnpack": [
+      "assets/icon.png",
+      "assets/icon.ico"
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mostafamohamed8499/shopify-orders-desk.git"
+  }
+}
