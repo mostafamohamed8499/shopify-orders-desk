@@ -25,12 +25,13 @@
     storeDomain: 'example-store.myshopify.com', apiVersion: '2026-10', authMode: 'client', clientId: 'x', clientSecretSet: true,
     storeName: 'متجر تجريبي', storePhone: '01000000000', paymentInfo: 'إنستاباي example@instapay', depositPerPiece: Number(q.get('deposit') || 0),
     defaultShipping: 60, labelNotes: 'المعاينة قبل الدفع\nالاتصال بالعميل قبل الوصول', whatsappTemplate: '', sound: true,
-    theme: q.get('theme') || 'light', brandColor: q.get('brand') || '#2f5d7c', shippingRates: { 'القاهرة': 60, 'الجيزة': 65 },
-    courierName: q.get('mode') === 'api' ? 'بوسطة' : 'شركة الشحن', courierMode: q.get('mode') || 'manual', courierProvider: 'bosta', courierApiKeySet: q.get('mode') === 'api',
+    language: q.get('lang') || 'ar', theme: q.get('theme') || 'light', brandColor: q.get('brand') || '#2f5d7c', shippingRates: { 'القاهرة': 60, 'الجيزة': 65 },
+    courierName: q.get('mode') === 'api' ? 'بوسطة' : '', courierMode: q.get('mode') || 'manual', courierProvider: 'bosta', courierApiKeySet: q.get('mode') === 'api',
     courierAllowOpen: true, courierNotes: '', courierColumns: [], logoDataUrl: '',
     courier: { template: null, areasCount: areas.length, areasSource: areas.length ? (q.get('mode') === 'api' ? 'api' : 'template') : '', areasAt: now, providers: [{ id: 'bosta', name: 'Bosta', nameAr: 'بوسطة' }] },
   };
   window.desk = {
+    reloadWindow: () => { location.reload(); return ok(true); },
     getSettings: () => ok(settings),
     saveSettings: (p) => { Object.assign(settings, p); return ok(settings); },
     listAreas: () => ok(areas),

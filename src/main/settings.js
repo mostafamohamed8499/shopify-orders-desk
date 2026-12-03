@@ -5,9 +5,11 @@ const path = require('path');
 const { app, safeStorage } = require('electron');
 
 const { toLatinDigits, DEFAULT_WHATSAPP_TEMPLATE } = require('../shared/orders');
+const { t } = require('../shared/i18n');
 
 const SECRET_KEYS = ['clientSecret', 'adminToken', 'courierApiKey'];
 const THEMES = ['system', 'light', 'dark'];
+const LANGUAGES = ['ar', 'en'];
 const COURIER_MODES = ['manual', 'api'];
 const COURIER_FIELDS = [
   '', 'fixed', 'orderNumber', 'storeName', 'customerName', 'phone', 'address', 'city', 'province',
@@ -33,6 +35,7 @@ const DEFAULTS = {
   sound: true,
   // Look
   theme: 'system', // 'system' | 'light' | 'dark'
+  language: 'ar', // interface language: 'ar' | 'en'
   brandColor: '#2f5d7c',
   // Shipping prices: governorate → price, or "( governorate ) area" → price
   shippingRates: {},
@@ -80,7 +83,7 @@ let cache = null;
 
 function encrypt(value) {
   if (!value) return '';
-  if (!safeStorage.isEncryptionAvailable()) throw new Error('التشفير (safeStorage) مش متاح على الجهاز ده');
+  if (!safeStorage.isEncryptionAvailable()) throw new Error(t('التشفير (safeStorage) مش متاح على الجهاز ده'));
   return 'enc:' + safeStorage.encryptString(value).toString('base64');
 }
 
@@ -120,6 +123,7 @@ function save(partial) {
     if (k === 'shippingRates') { next[k] = cleanRates(v); continue; }
     if (k === 'courierColumns') { next[k] = cleanColumns(v); continue; }
     if (k === 'theme') { if (THEMES.includes(v)) next.theme = v; continue; }
+    if (k === 'language') { if (LANGUAGES.includes(v)) next.language = v; continue; }
     if (k === 'courierMode') { if (COURIER_MODES.includes(v)) next.courierMode = v; continue; }
     if (k === 'brandColor') { if (/^#[0-9a-f]{6}$/i.test(String(v))) next.brandColor = String(v).toLowerCase(); continue; }
     if (k === 'whatsappTemplate' || k === 'labelNotes') { next[k] = String(v == null ? '' : v).slice(0, 4000); continue; }

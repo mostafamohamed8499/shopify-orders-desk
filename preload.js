@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('desk', {
   openWhatsApp: call('whatsapp:open'),
   printLabels: call('labels:print'),
 
+  reloadWindow: call('app:reload'),
   getLoginItem: call('app:getLoginItem'),
   setLoginItem: call('app:setLoginItem'),
 

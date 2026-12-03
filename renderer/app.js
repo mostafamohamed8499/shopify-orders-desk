@@ -3,12 +3,47 @@
 
 const S = window.DeskOrders;
 const A = window.DeskAreas;
+const I = window.DeskI18n;
+const { t } = I;
+
+// ---------------- language ----------------
+// The last language is cached so the window opens straight in it (settings arrive a moment later).
+I.setDictionary(window.DeskStringsEn, window.DeskStringsEn.HTML);
+let cachedLang = 'ar';
+try { cachedLang = localStorage.getItem('lang') === 'en' ? 'en' : 'ar'; } catch {}
+I.setLang(cachedLang);
+document.documentElement.lang = cachedLang;
+document.documentElement.dir = cachedLang === 'en' ? 'ltr' : 'rtl';
+I.translateTree(document.body);
+I.watch(document.body);
+// Free-text fields follow what is typed in them (Arabic right-aligned even in the English layout).
+for (const el of document.querySelectorAll('input:not([type]):not([dir]), input[type=text]:not([dir]), textarea:not([dir])')) el.dir = 'auto';
+const LOCALE = cachedLang === 'en' ? 'en-GB' : 'ar-EG-u-nu-latn';
+const LIST_SEP = cachedLang === 'en' ? ', ' : '، ';
+/** Money in the interface ("470 جنيه" / "470 EGP"). The WhatsApp message and labels stay Arabic. */
+const money = (n) => (I.isEn() ? S.money(n).replace(' جنيه', ' EGP') : S.money(n));
+const issuesText = (issues) => issues.map((x) => t(x)).join(LIST_SEP);
+
+async function switchLanguage(lang) {
+  if (lang === I.getLang()) return;
+  try {
+    await api('saveSettings', { language: lang });
+  } catch (e) {
+    return toast(e.message, 'err');
+  }
+  try { localStorage.setItem('lang', lang); } catch {}
+  reloadWindow();
+}
+const reloadWindow = () => (window.desk.reloadWindow ? window.desk.reloadWindow() : location.reload());
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) =>
   String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 const PROVINCES = A.PROVINCE_LIST.map(([code, ar]) => [code, ar]);
+// Governorate as shown in the interface (keys and data stay Arabic).
+const GOV_EN = new Map(A.PROVINCE_LIST.map(([, ar, en]) => [A.normalizeArabic(ar), en.charAt(0) + en.slice(1).toLowerCase().replace(/(\s|-)(\w)/g, (m, s, ch) => s + ch.toUpperCase())]));
+const govName = (ar) => (I.isEn() && GOV_EN.get(A.normalizeArabic(ar))) || ar;
 
 const state = {
   orders: new Map(),
@@ -78,7 +113,7 @@ async function busy(btn, fn) {
 }
 
 const fmtDate = (iso) =>
-  iso ? new Date(iso).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  iso ? new Date(iso).toLocaleString(LOCALE, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
 
 function chime() {
   if (!state.settings.sound) return;
@@ -105,10 +140,10 @@ function chime() {
   }
 }
 
-const labels = () => S.statusLabels(state.settings);
+const labels = () => Object.fromEntries(Object.entries(S.statusLabels(state.settings)).map(([k, v]) => [k, t(v)]));
 const depositOn = () => Number(state.settings.depositPerPiece) > 0;
 const hasAreas = () => state.parsedAreas.length > 0;
-const courierName = () => state.settings.courierName || 'شركة الشحن';
+const courierName = () => state.settings.courierName || t('شركة الشحن');
 const isApiMode = () => state.settings.courierMode === 'api';
 const isExported = (o) => o.tags.some((t) => t.toLowerCase() === 'courier-exported');
 
@@ -251,9 +286,9 @@ function renderOrders() {
         <td class="clip" title="${esc([o.customerName, [o.city, o.province].filter(Boolean).join(' - ')].filter(Boolean).join('\n'))}"><span class="who">${esc(o.customerName) || '—'}</span><span class="where">${esc(o.city)}</span></td>
         <td class="num" dir="ltr">${esc(S.localPhone(o.phone))}</td>
         <td class="num">${S.pieceCount(o)}</td>
-        <td class="num">${esc(S.money(o.total))}</td>
-        <td class="num muted">${dep ? esc(S.money(dep)) : S.isFullyPaid(o) ? 'مدفوع' : '—'}</td>
-        <td class="status"><span class="badge ${st}">${labels()[st]}</span>${exported ? `<span class="bh-done" title="${esc(o.tracking ? 'رقم التتبع ' + o.tracking : 'اتبعت لشركة الشحن')}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg></span>` : ''}</td>
+        <td class="num">${esc(money(o.total))}</td>
+        <td class="num muted">${dep ? esc(money(dep)) : S.isFullyPaid(o) ? 'مدفوع' : '—'}</td>
+        <td class="status"><span class="badge ${st}">${labels()[st]}</span>${exported ? `<span class="bh-done" title="${esc(o.tracking ? t('رقم التتبع {n}', { n: o.tracking }) : t('اتبعت لشركة الشحن'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg></span>` : ''}</td>
       </tr>`;
     })
     .join('');
@@ -265,7 +300,7 @@ function renderOrders() {
 function renderBulk() {
   for (const id of [...state.selected]) if (!state.orders.has(id)) state.selected.delete(id);
   $('#bulkbar').classList.toggle('hidden', state.selected.size === 0);
-  $('#bulkCount').textContent = `${state.selected.size} أوردر مختار`;
+  $('#bulkCount').textContent = t('{n} أوردر مختار', { n: state.selected.size });
 }
 
 // ---------------- drawer ----------------
@@ -302,7 +337,7 @@ function renderDrawer() {
         <h3>العميل</h3>
         <dl class="kv">
           <dt>الاسم</dt><dd>${esc(o.customerName)}</dd>
-          <dt>الموبايل</dt><dd dir="ltr" style="text-align:right">${esc(S.localPhone(o.phone))}</dd>
+          <dt>الموبايل</dt><dd dir="ltr" class="ltr-val">${esc(S.localPhone(o.phone))}</dd>
           <dt>العنوان</dt><dd>${esc(S.fullAddress(o))}</dd>
           <dt>المدينة</dt><dd>${esc([o.city, o.province].filter(Boolean).join(' - '))}</dd>
           <dt>التاريخ</dt><dd>${esc(fmtDate(o.createdAt))}</dd>
@@ -310,14 +345,14 @@ function renderDrawer() {
         </dl>
       </div>
       <div class="card">
-        <h3>المنتجات (${S.pieceCount(o)} قطعة)</h3>
+        <h3>${t('المنتجات ({n} قطعة)', { n: S.pieceCount(o) })}</h3>
         <div class="items">${o.items
-          .map((i) => `<div><span>${esc(S.itemLine(i))} × ${i.quantity}</span><span class="num">${esc(S.money(i.price * i.quantity))}</span></div>`)
+          .map((i) => `<div><span>${esc(S.itemLine(i))} × ${i.quantity}</span><span class="num">${esc(money(i.price * i.quantity))}</span></div>`)
           .join('')}
-          <div><span>الشحن</span><span class="num">${esc(S.money(o.shipping))}</span></div>
-          <div><b>الإجمالي</b><b class="num">${esc(S.money(o.total))}</b></div>
-          ${dep || depositOn() ? `<div><span>العربون المدفوع</span><span class="num">${dep ? esc(S.money(dep)) : '—'}</span></div>` : ''}
-          <div><b>المطلوب تحصيله</b><b class="num">${esc(S.money(S.codAmount(o)))}</b></div>
+          <div><span>الشحن</span><span class="num">${esc(money(o.shipping))}</span></div>
+          <div><b>الإجمالي</b><b class="num">${esc(money(o.total))}</b></div>
+          ${dep || depositOn() ? `<div><span>العربون المدفوع</span><span class="num">${dep ? esc(money(dep)) : '—'}</span></div>` : ''}
+          <div><b>المطلوب تحصيله</b><b class="num">${esc(money(S.codAmount(o)))}</b></div>
         </div>
       </div>
       ${depositOn() || dep ? `<div class="card">
@@ -326,11 +361,11 @@ function renderDrawer() {
           <input type="text" inputmode="decimal" autocomplete="off" data-num id="dDeposit" value="${dep || expected}" ${o.cancelledAt ? 'disabled' : ''} />
           <button class="ok" id="dDepositBtn" ${o.cancelledAt ? 'disabled' : ''}>${dep ? 'تعديل العربون' : 'تم دفع العربون'}</button>
         </div>
-        <p class="hint">${perPiece} × ${S.pieceCount(o)} قطعة = ${expected}. التاج بيتضاف كـ deposit-المبلغ (مش بيتشال تاج قديم).</p>
+        <p class="hint">${esc(t('{per} × {n} قطعة = {total}. التاج بيتضاف كـ deposit-المبلغ (مش بيتشال تاج قديم).', { per: perPiece, n: S.pieceCount(o), total: expected }))}</p>
       </div>` : ''}
-      ${o.tracking ? `<div class="card"><h3>${esc(courierName())}</h3><dl class="kv"><dt>رقم التتبع</dt><dd dir="ltr" style="text-align:right">${esc(o.tracking)}</dd></dl></div>` : ''}
+      ${o.tracking ? `<div class="card"><h3>${esc(courierName())}</h3><dl class="kv"><dt>رقم التتبع</dt><dd dir="ltr" class="ltr-val">${esc(o.tracking)}</dd></dl></div>` : ''}
       ${g.none ? '' : `<div class="card">
-        <h3>منطقة ${esc(courierName())} ${g.saved ? '<span class="badge small">محفوظة</span>' : '<span class="badge small">تخمين</span>'}</h3>
+        <h3>${esc(t('منطقة {courier}', { courier: courierName() }))} ${g.saved ? '<span class="badge small">محفوظة</span>' : '<span class="badge small">تخمين</span>'}</h3>
         <div id="dArea"></div>
       </div>`}
       <div class="card">
@@ -344,7 +379,7 @@ function renderDrawer() {
       </div>
       <div class="card">
         <h3>التاجات</h3>
-        <div class="tagslist">${o.tags.map((t) => `<span>${esc(t)}</span>`).join('') || '—'}</div>
+        <div class="tagslist" data-no-i18n>${o.tags.map((t) => `<span>${esc(t)}</span>`).join('') || '—'}</div>
       </div>
     </div>`;
 
@@ -370,7 +405,7 @@ function renderDrawer() {
       const amount = Number($('#dDeposit', d).value);
       const fresh = await api('markDeposit', o.id, amount);
       upsertOrders([fresh]);
-      toast(`اتسجل عربون ${amount} على ${o.name} ✓`, 'ok');
+      toast(t('اتسجل عربون {amount} على {name} ✓', { amount, name: o.name }), 'ok');
     });
   $('#dWa', d).onclick = (e) =>
     busy(e.target, async () => {
@@ -385,15 +420,15 @@ function renderDrawer() {
     confirmBtn.onclick = (e) =>
       busy(e.target, async () => {
         upsertOrders([await api('markConfirmed', o.id)]);
-        toast(`${o.name} اتأكد ✓`, 'ok');
+        toast(t('{name} اتأكد ✓', { name: o.name }), 'ok');
       });
   const ship = $('#dShip', d);
   if (ship)
     ship.onclick = (e) => {
-      if (!confirm(`تأكيد شحن ${o.name}؟`)) return;
+      if (!confirm(t('تأكيد شحن {name}؟', { name: o.name }))) return;
       busy(e.target, async () => {
         upsertOrders([await api('markShipped', o.id)]);
-        toast(`${o.name} اتعلّم إنه اتشحن ✓`, 'ok');
+        toast(t('{name} اتعلّم إنه اتشحن ✓', { name: o.name }), 'ok');
       });
     };
 }
@@ -432,10 +467,10 @@ function exRow(o) {
 }
 
 function renderExport() {
-  $('#exTitle').textContent = `الإرسال لـ ${courierName()}`;
+  $('#exTitle').textContent = t('الإرسال لـ {courier}', { courier: courierName() });
   $('#exHint').textContent = isApiMode()
-    ? `الأوردرات الجاهزة للشحن. «إرسال» بيعمل الشحنة عند ${courierName()} على طول ويكتب رقم التتبع على الأوردر. قبل الإرسال البرنامج بيراجع Shopify تاني، عشان ما فيش أوردر يتبعت مرتين.`
-    : `الأوردرات الجاهزة للشحن. «تصدير» بيعمل شيت Excel ترفعه على موقع ${courierName()}. قبل التصدير البرنامج بيراجع Shopify تاني، عشان ما فيش أوردر يتصدّر مرتين.`;
+    ? t('الأوردرات الجاهزة للشحن. «إرسال» بيعمل الشحنة عند {courier} على طول ويكتب رقم التتبع على الأوردر. قبل الإرسال البرنامج بيراجع Shopify تاني، عشان ما فيش أوردر يتبعت مرتين.', { courier: courierName() })
+    : t('الأوردرات الجاهزة للشحن. «تصدير» بيعمل شيت Excel ترفعه على موقع {courier}. قبل التصدير البرنامج بيراجع Shopify تاني، عشان ما فيش أوردر يتصدّر مرتين.', { courier: courierName() });
   $('#view-export').classList.toggle('no-area', !hasAreas());
   const list = exportCandidates();
   $('#exEmpty').classList.toggle('hidden', list.length > 0);
@@ -449,14 +484,14 @@ function renderExport() {
     const phone = S.localPhone(o.phone);
     tr.innerHTML = `
       <td class="chk"><input type="checkbox" ${r.checked ? 'checked' : ''} data-k="checked"></td>
-      <td><span class="ordname">${esc(o.name)}</span><div class="src">${esc(fmtDate(o.createdAt))}</div>${issues ? `<div class="fixnote">${esc(issues.join('، '))}</div>` : ''}</td>
+      <td><span class="ordname">${esc(o.name)}</span><div class="src">${esc(fmtDate(o.createdAt))}</div>${issues ? `<div class="fixnote">${esc(issuesText(issues))}</div>` : ''}</td>
       <td>${esc(o.customerName)}${phone
-        ? `<div class="src" dir="ltr" style="text-align:right">${esc(phone)}</div>`
+        ? `<div class="src" dir="ltr" class="ltr-val">${esc(phone)}</div>`
         : `<input class="phone" dir="ltr" inputmode="tel" data-phone placeholder="الموبايل ناقص" value="${esc(r.phone)}" data-k="phone">`}<div class="src">${esc([o.city, o.province].filter(Boolean).join(' - '))}</div></td>
       <td class="content-cell">${esc(S.itemsSummary(o))}</td>
       <td class="num">${S.pieceCount(o)}</td>
       <td class="area col-area"></td>
-      <td><input class="cod num" type="text" inputmode="decimal" autocomplete="off" data-num value="${esc(r.value)}" data-k="value"><div class="src">${esc(S.money(o.total))} − ${S.depositAmount(o)}</div></td>
+      <td><input class="cod num" type="text" inputmode="decimal" autocomplete="off" data-num value="${esc(r.value)}" data-k="value"><div class="src">${esc(money(o.total))} − ${S.depositAmount(o)}</div></td>
       <td><input class="notes" value="${esc(r.notes)}" data-k="notes"></td>`;
     if (hasAreas()) $('.area', tr).appendChild(
       areaCombo({ value: r.area, unsure: r.unsure, onSelect: (a) => { r.area = a; r.unsure = false; r.areaEdited = true; if (state.exIssues.has(o.id)) recheckRow(o, r, tr); } })
@@ -483,7 +518,7 @@ function recheckRow(o, r, tr) {
   if (p) {
     state.exIssues.set(o.id, p.issues);
     const note = $('.fixnote', tr);
-    if (note) note.textContent = p.issues.join('، ');
+    if (note) note.textContent = issuesText(p.issues);
   } else {
     state.exIssues.delete(o.id);
     tr.classList.remove('needs-fix');
@@ -496,7 +531,7 @@ function syncExAll() {
   const list = exportCandidates();
   $('#exAll').checked = list.length > 0 && list.every((o) => exRow(o).checked);
   const n = list.filter((o) => exRow(o).checked).length;
-  $('#exRun').textContent = `${isApiMode() ? 'إرسال' : 'تصدير'} ${n} أوردر`;
+  $('#exRun').textContent = t(isApiMode() ? 'إرسال {n} أوردر' : 'تصدير {n} أوردر', { n });
 }
 
 async function runExport(btn) {
@@ -510,18 +545,18 @@ async function runExport(btn) {
   state.exIssues = new Map(problems.map((p) => [p.id, p.issues]));
   if (problems.length) {
     renderExport();
-    toast('مش هينفع أصدّر قبل ما تصلّحي:\n' + problems.map((p) => `${p.name}: ${p.issues.join('، ')}`).join('\n'), 'err');
+    toast(t('مش هينفع أصدّر قبل ما تصلّح:') + '\n' + problems.map((p) => `${p.name}: ${issuesText(p.issues)}`).join('\n'), 'err');
     const first = $('#exBody tr.needs-fix');
     if (first) first.scrollIntoView({ block: 'center', behavior: 'smooth' });
     return;
   }
   const unsure = hasAreas() ? list.filter((o) => exRow(o).unsure) : [];
-  if (unsure.length && !confirm(`فيه ${unsure.length} أوردر منطقتهم تخمين مش مؤكد (العلامة البرتقالي): ${unsure.map((o) => o.name).join('، ')}\nتكمّل التصدير؟`)) return;
+  if (unsure.length && !confirm(t('فيه {n} أوردر منطقتهم تخمين مش مؤكد (العلامة البرتقالي): {names}', { n: unsure.length, names: unsure.map((o) => o.name).join(LIST_SEP) }) + '\n' + t('تكمّل التصدير؟'))) return;
   const rows = list.map((o) => {
     const r = exRow(o);
     return { id: o.id, name: o.name, area: r.area, phone: r.phone, value: Number(r.value), notes: r.notes };
   });
-  if (isApiMode() && !confirm(`هيتعمل ${rows.length} شحنة عند ${courierName()}. تكمّل؟`)) return;
+  if (isApiMode() && !confirm(t('هيتعمل {n} شحنة عند {courier}. تكمّل؟', { n: rows.length, courier: courierName() }))) return;
   await busy(btn, async () => {
     if (isApiMode()) {
       const res = await api('sendToCourier', rows);
@@ -529,9 +564,9 @@ async function runExport(btn) {
       for (const s of res.sent) state.ex.delete(byName.get(s.name));
       state.exIssues.clear();
       state.exPreselect = null;
-      let msg = res.sent.length ? `اتبعت ${res.sent.length} أوردر ✓\n${res.sent.map((s) => `${s.name}: ${s.tracking}`).join('\n')}` : 'ماتبعتش ولا أوردر';
-      if (res.failed.length) msg += `\nماتبعتش:\n${res.failed.map((f) => `${f.name}: ${f.error}`).join('\n')}`;
-      if (res.skipped.length) msg += `\nاتشال: ${res.skipped.join('، ')}`;
+      let msg = res.sent.length ? t('اتبعت {n} أوردر ✓', { n: res.sent.length }) + '\n' + res.sent.map((s) => `${s.name}: ${s.tracking}`).join('\n') : t('ماتبعتش ولا أوردر');
+      if (res.failed.length) msg += '\n' + t('ماتبعتش:') + '\n' + res.failed.map((f) => `${f.name}: ${f.error}`).join('\n');
+      if (res.skipped.length) msg += '\n' + t('اتشال: {list}', { list: res.skipped.join(LIST_SEP) });
       toast(msg, res.failed.length || !res.sent.length ? 'err' : 'ok');
       renderExport();
       return;
@@ -541,8 +576,8 @@ async function runExport(btn) {
     for (const id of rows.map((r) => r.id)) state.ex.delete(id);
     state.exIssues.clear();
     state.exPreselect = null;
-    let msg = res.exported.length ? `اتصدّر ${res.exported.length} أوردر ✓\n${res.file}` : 'ماتصدّرش ولا أوردر';
-    if (res.skipped.length) msg += `\nاتشال: ${res.skipped.join('، ')}`;
+    let msg = res.exported.length ? t('اتصدّر {n} أوردر ✓', { n: res.exported.length }) + '\n' + res.file : t('ماتصدّرش ولا أوردر');
+    if (res.skipped.length) msg += '\n' + t('اتشال: {list}', { list: res.skipped.join(LIST_SEP) });
     toast(msg, res.exported.length ? 'ok' : 'err');
     renderExport();
   });
@@ -599,14 +634,14 @@ function currentVariant() {
 function renderVariantInfo() {
   const v = currentVariant();
   const p = currentProduct();
-  $('#npVariantInfo').textContent = !p ? '' : !v ? 'الاختيار ده مش موجود' : `${S.money(v.price)}${v.available ? '' : ' — مش متاح للبيع'}`;
+  $('#npVariantInfo').textContent = !p ? '' : !v ? t('الاختيار ده مش موجود') : `${money(v.price)}${v.available ? '' : t(' — مش متاح للبيع')}`;
 }
 
 function renderLines() {
   $('#npLines').innerHTML = state.lines
     .map(
       (l, i) => `<tr><td>${esc(l.title)}${l.variantTitle ? ' - ' + esc(l.variantTitle) : ''}</td>
-      <td class="num">× ${l.quantity}</td><td class="num">${esc(S.money(l.price * l.quantity))}</td>
+      <td class="num">× ${l.quantity}</td><td class="num">${esc(money(l.price * l.quantity))}</td>
       <td><button data-rm="${i}" class="ghost">✕</button></td></tr>`
     )
     .join('');
@@ -618,18 +653,18 @@ function renderTotals() {
   const pieces = state.lines.reduce((s, l) => s + l.quantity, 0);
   const ship = Number($('#ncShipping').value) || 0;
   const d = S.depositSummary(sub + ship, pieces, Number(state.settings.depositPerPiece) || 0, $('#ncDeposit').value);
-  let depositRows = depositOn() ? `العربون المطلوب <b>${esc(S.money(d.required))}</b><br>` : '';
+  let depositRows = depositOn() ? `${t('العربون المطلوب')} <b>${esc(money(d.required))}</b><br>` : '';
   if (d.paid > 0) {
-    depositRows += `العربون المدفوع <b>− ${esc(S.money(d.paid))}</b><br>`;
-    if (d.remaining > 0) depositRows += `<span class="warnline">باقي من العربون <b>${esc(S.money(d.remaining))}</b></span><br>`;
+    depositRows += `${t('العربون المدفوع')} <b>− ${esc(money(d.paid))}</b><br>`;
+    if (d.remaining > 0) depositRows += `<span class="warnline">${t('باقي من العربون')} <b>${esc(money(d.remaining))}</b></span><br>`;
   }
   $('#ncTotals').innerHTML = `
-    المنتجات (${pieces} قطعة) <b>${esc(S.money(sub))}</b><br>
-    الشحن <b>${esc(S.money(ship))}</b><br>
-    الإجمالي <b>${esc(S.money(sub + ship))}</b><br>
+    ${t('المنتجات ({n} قطعة)', { n: pieces })} <b>${esc(money(sub))}</b><br>
+    ${t('الشحن')} <b>${esc(money(ship))}</b><br>
+    ${t('الإجمالي')} <b>${esc(money(sub + ship))}</b><br>
     ${depositRows}
-    <span class="codline">المطلوب تحصيله عند الاستلام <b>${esc(S.money(d.cod))}</b></span>
-    ${d.paid > 0 && d.remaining > 0 ? `<span class="subnote">هيبقى ${esc(S.money(d.codAfter))} لما باقي العربون يتدفع</span>` : ''}`;
+    <span class="codline">${t('المطلوب تحصيله عند الاستلام')} <b>${esc(money(d.cod))}</b></span>
+    ${d.paid > 0 && d.remaining > 0 ? `<span class="subnote">${esc(t('هيبقى {amount} لما باقي العربون يتدفع', { amount: money(d.codAfter) }))}</span>` : ''}`;
 }
 
 // Shipping follows the governorate (price list in Settings). A price typed by hand
@@ -646,11 +681,11 @@ function autoShipping({ force = false } = {}) {
   const hint = $('#ncShipHint');
   if (r.price != null) {
     $('#ncShipping').value = r.price;
-    hint.textContent = r.byArea ? `سعر الشحن لمنطقة ${r.area} (${r.gov})` : `سعر الشحن لـ ${r.gov}`;
+    hint.textContent = r.byArea ? t('سعر الشحن لمنطقة {area} ({gov})', { area: r.area, gov: govName(r.gov) }) : t('سعر الشحن لـ {gov}', { gov: govName(r.gov) });
     hint.classList.remove('warn');
   } else {
     $('#ncShipping').value = state.settings.defaultShipping ?? '';
-    hint.textContent = r.gov ? `مفيش سعر لـ ${r.gov} في الإعدادات — اتحط السعر الافتراضي` : 'اتحط السعر الافتراضي';
+    hint.textContent = r.gov ? t('مفيش سعر لـ {gov} في الإعدادات — اتحط السعر الافتراضي', { gov: govName(r.gov) }) : t('اتحط السعر الافتراضي');
     hint.classList.add('warn');
   }
   state.shipManual = false;
@@ -677,12 +712,12 @@ async function createOrder(btn) {
     deposit: $('#ncDeposit').value,
     note: $('#ncNote').value,
   };
-  if (!confirm('إنشاء الأوردر في Shopify؟')) return;
+  if (!confirm(t('إنشاء الأوردر في Shopify؟'))) return;
   await busy(btn, async () => {
     const res = await api('createMessageOrder', form);
     upsertOrders([res.order]);
-    if (res.financialStatus === 'PAID') toast(`تنبيه: ${res.orderName} ظاهر مدفوع في Shopify — راجعه`, 'err');
-    toast(`اتعمل الأوردر ${res.orderName} ✓`, 'ok');
+    if (res.financialStatus === 'PAID') toast(t('تنبيه: {name} ظاهر مدفوع في Shopify — راجعه', { name: res.orderName }), 'err');
+    toast(t('اتعمل الأوردر {name} ✓', { name: res.orderName }), 'ok');
     resetForm();
     showView('orders');
     openDrawer(res.order.id);
@@ -709,13 +744,14 @@ function applyBranding() {
     ? `<img src="${esc(s.logoDataUrl)}" alt="${esc(name)}" /><span class="en">الأوردرات</span>`
     : `<span class="name">${esc(name)}</span><span class="en">الأوردرات</span>`;
   document.title = s.storeName ? `${s.storeName} — Orders Desk` : 'Orders Desk';
-  $('#navCourier').textContent = s.courierName ? `الشحن (${s.courierName})` : 'الشحن';
-  $('#bulkExport').textContent = `إرسال لـ ${courierName()}`;
+  $('#navCourier').textContent = s.courierName ? t('الشحن ({courier})', { courier: s.courierName }) : t('الشحن');
+  $('#bulkExport').textContent = t('إرسال لـ {courier}', { courier: courierName() });
   $('#ncDepositWrap').classList.toggle('hidden', !depositOn());
 }
 
 function fillAppearance() {
   const s = state.settings;
+  $$('#sLang [data-lang-opt]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.langOpt === I.getLang())));
   $$('#sTheme [data-theme-opt]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.themeOpt === (s.theme || 'system'))));
   const color = (s.brandColor || '').toLowerCase();
   let preset = false;
@@ -801,10 +837,10 @@ function fillCourier() {
   $('#sCourierNotes').value = s.courierNotes || '';
   $('#sCourierAreasInfo').textContent =
     s.courierMode === 'api' && c.areasCount
-      ? `قايمة المناطق: ${c.areasCount} منطقة${c.areasAt ? ` — آخر تحديث ${new Date(c.areasAt).toLocaleDateString('ar-EG-u-nu-latn')}` : ''}`
+      ? t('قايمة المناطق: {n} منطقة', { n: c.areasCount }) + (c.areasAt ? t(' — آخر تحديث {date}', { date: new Date(c.areasAt).toLocaleDateString(LOCALE) }) : '')
       : 'محتاج «تحديث المناطق» بعد حفظ الـ API key، عشان كل أوردر يتربط بمنطقة عند شركة الشحن.';
   $('#sTemplateInfo').textContent = c.template
-    ? `${c.template.name}${c.areasCount && s.courierMode !== 'api' ? ` — فيه قايمة ${c.areasCount} منطقة` : ''}`
+    ? c.template.name + (c.areasCount && s.courierMode !== 'api' ? t(' — فيه قايمة {n} منطقة', { n: c.areasCount }) : '')
     : 'مفيش شيت مرفوع — التصدير هيطلع شيت عادي';
   $('#sTemplateClear').disabled = !c.template;
   if (s.courierMode !== 'api' && c.template) loadMapping();
@@ -832,7 +868,7 @@ function renderMapping() {
         ? `<select data-fixed>${col.list.map((v) => `<option ${v === m.fixed ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`
         : `<input data-fixed value="${esc(m.fixed)}" placeholder="القيمة">`;
       return `<tr data-col="${esc(col.col)}" data-header="${esc(col.header)}">
-        <td><b>${esc(col.header)}</b> <span class="muted">(${esc(col.col)})</span>${col.listSize ? `<div class="src">قايمة اختيارات: ${col.listSize}</div>` : ''}</td>
+        <td><b data-no-i18n>${esc(col.header)}</b> <span class="muted">(${esc(col.col)})</span>${col.listSize ? `<div class="src">${t('قايمة اختيارات: {n}', { n: col.listSize })}</div>` : ''}</td>
         <td><select data-field>${opts}</select><span class="fixed-wrap ${m.field === 'fixed' ? '' : 'hidden'}">${fixed}</span></td>
       </tr>`;
     })
@@ -856,7 +892,7 @@ function renderRates() {
   $('#sRates').innerHTML = A.governorates(state.parsedAreas)
     .map((g) => {
       const v = byNorm.get(A.normalizeArabic(g));
-      return `<label>${esc(g)}<input type="text" inputmode="decimal" autocomplete="off" data-num data-gov="${esc(g)}" value="${v == null ? '' : v}" placeholder="—"></label>`;
+      return `<label>${esc(govName(g))}<input type="text" inputmode="decimal" autocomplete="off" data-num data-gov="${esc(g)}" value="${v == null ? '' : v}" placeholder="—"></label>`;
     })
     .join('');
   state.zoneDraft = new Map(Object.entries(rates).filter(([k]) => A.isAreaKey(k)).map(([k, p]) => [A.areaKey(k), Number(p)]));
@@ -885,10 +921,10 @@ function renderZones() {
             .sort((a, b) => a.localeCompare(b, 'ar'))
             .map((k) => {
               const m = /^\(\s*(.+?)\s*\)\s*(.*)$/.exec(k) || [k, '', k];
-              return `<span class="chip">${esc(m[2])} <span class="gov">${esc(m[1])}</span><button data-rm-zone="${esc(k)}" title="شيل المنطقة دي" aria-label="شيل ${esc(m[2])}">✕</button></span>`;
+              return `<span class="chip">${esc(m[2])} <span class="gov">${esc(m[1])}</span><button data-rm-zone="${esc(k)}" title="${t('شيل المنطقة دي')}" aria-label="${t('شيل المنطقة دي')}">✕</button></span>`;
             })
             .join('');
-          return `<div class="zone"><div class="zone-head">سعر <input type="text" inputmode="decimal" autocomplete="off" data-num value="${p}" data-zone-price="${p}"> للمناطق دي<span class="muted">${groups.get(p).length} منطقة</span></div><div class="chips">${chips}</div></div>`;
+          return `<div class="zone"><div class="zone-head">${t('سعر')} <input type="text" inputmode="decimal" autocomplete="off" data-num value="${p}" data-zone-price="${p}"> ${t('للمناطق دي')}<span class="muted">${t('{n} منطقة', { n: groups.get(p).length })}</span></div><div class="chips">${chips}</div></div>`;
         })
         .join('')
     : '<p class="hint">مفيش مناطق ليها سعر خاص.</p>';
@@ -899,7 +935,7 @@ async function saveRates(btn) {
   for (const inp of $$('#sRates input')) {
     if (inp.value.trim() === '') continue;
     const n = Number(inp.value);
-    if (!Number.isFinite(n) || n < 0) return toast(`سعر ${inp.dataset.gov} غلط`, 'err');
+    if (!Number.isFinite(n) || n < 0) return toast(t('سعر {gov} غلط', { gov: govName(inp.dataset.gov) }), 'err');
     rates[inp.dataset.gov] = n;
   }
   for (const [k, p] of state.zoneDraft) rates[k] = p;
@@ -907,7 +943,7 @@ async function saveRates(btn) {
     state.settings = await api('saveSettings', { shippingRates: rates });
     renderRates();
     const govs = Object.keys(rates).filter((k) => !A.isAreaKey(k)).length;
-    toast(`اتحفظت أسعار الشحن: ${govs} محافظة و ${state.zoneDraft.size} منطقة ✓`, 'ok');
+    toast(t('اتحفظت أسعار الشحن: {govs} محافظة و {areas} منطقة ✓', { govs, areas: state.zoneDraft.size }), 'ok');
   });
 }
 
@@ -1044,7 +1080,7 @@ function wire() {
   $('#ncDeposit').oninput = renderTotals;
   $('#ncCity').addEventListener('change', () => autoShipping());
   $('#ncAddress').addEventListener('change', () => autoShipping());
-  $('#ncProvince').innerHTML = PROVINCES.map(([c, n]) => `<option value="${c}">${n}</option>`).join('');
+  $('#ncProvince').innerHTML = PROVINCES.map(([c, n]) => `<option value="${c}">${esc(govName(n))}</option>`).join('');
   $('#ncCreate').onclick = (e) => createOrder(e.target);
 
   $('#sAuthMode').onchange = toggleAuthFields;
@@ -1053,9 +1089,19 @@ function wire() {
   $('#sTest').onclick = (e) =>
     busy(e.target, async () => {
       const shop = await api('testConnection');
-      toast(`متصل بـ ${shop.name} (${shop.myshopifyDomain}) — العملة ${shop.currencyCode} ✓`, 'ok');
+      toast(t('متصل بـ {name} ({domain}) — العملة {currency} ✓', { name: shop.name, domain: shop.myshopifyDomain, currency: shop.currencyCode }), 'ok');
     });
   $('#sSoundTest').onclick = () => { const s = state.settings.sound; state.settings.sound = true; chime(); state.settings.sound = s; };
+
+  // language: the sidebar button shows the other language
+  const other = I.isEn() ? 'ar' : 'en';
+  $('#langToggle').textContent = other === 'en' ? 'English' : 'العربية';
+  $('#langToggle').lang = other;
+  $('#langToggle').onclick = () => switchLanguage(other);
+  $('#sLang').onclick = (e) => {
+    const b = e.target.closest('[data-lang-opt]');
+    if (b) switchLanguage(b.dataset.langOpt);
+  };
 
   // appearance
   $('#sTheme').onclick = (e) => {
@@ -1090,7 +1136,7 @@ function wire() {
     busy(e.target, async () => {
       await settingsChanged(await api('saveSettings', courierFields()));
       await settingsChanged(await api('syncCourierAreas'));
-      toast(`اتحملت ${state.settings.courier.areasCount} منطقة ✓`, 'ok');
+      toast(t('اتحملت {n} منطقة ✓', { n: state.settings.courier.areasCount }), 'ok');
     });
   $('#sCourierNotes').onchange = () => api('saveSettings', { courierNotes: $('#sCourierNotes').value }).then((s) => { state.settings = s; }).catch((e) => toast(e.message, 'err'));
   $('#sCourierName').onchange = () => api('saveSettings', { courierName: $('#sCourierName').value }).then((s) => { state.settings = s; applyBranding(); }).catch((e) => toast(e.message, 'err'));
@@ -1100,10 +1146,10 @@ function wire() {
       if (!res) return;
       await settingsChanged(res);
       await loadMapping(res.templateColumns);
-      toast(`اتقرا الشيت: ${res.templateColumns.length} عمود${res.courier.areasCount ? ` و ${res.courier.areasCount} منطقة` : ''}. راجع الأعمدة ودوس «حفظ الأعمدة».`, 'ok');
+      toast(t(res.courier.areasCount ? 'اتقرا الشيت: {cols} عمود و {areas} منطقة. راجع الأعمدة ودوس «حفظ الأعمدة».' : 'اتقرا الشيت: {cols} عمود. راجع الأعمدة ودوس «حفظ الأعمدة».', { cols: res.templateColumns.length, areas: res.courier.areasCount }), 'ok');
     });
   $('#sTemplateClear').onclick = (e) => {
-    if (!confirm('شيل شيت شركة الشحن؟ التصدير هيطلع شيت عادي.')) return;
+    if (!confirm(t('شيل شيت شركة الشحن؟ التصدير هيطلع شيت عادي.'))) return;
     busy(e.target, async () => settingsChanged(await api('clearCourierTemplate')));
   };
   $('#sMap').addEventListener('change', (e) => {
@@ -1116,7 +1162,7 @@ function wire() {
     if (dup) return toast('فيه بيان متحط في عمودين — راجع الأعمدة', 'err');
     busy(e.target, async () => {
       await settingsChanged(await api('saveCourierColumns', m));
-      toast(`اتحفظت الأعمدة ✓${hasAreas() ? ` — قايمة المناطق: ${state.parsedAreas.length}` : ''}`, 'ok');
+      toast(t('اتحفظت الأعمدة ✓') + (hasAreas() ? t(' — قايمة المناطق: {n}', { n: state.parsedAreas.length }) : ''), 'ok');
     });
   };
 
@@ -1174,8 +1220,8 @@ function wire() {
     el.classList.toggle('ok', s.ok);
     el.classList.toggle('err', !s.ok);
     $('#syncText').textContent = s.ok
-      ? `متزامن · ${new Date(s.at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })} · ${s.count} أوردر`
-      : `خطأ في المزامنة: ${s.error}`;
+      ? t('متزامن · {time} · {n} أوردر', { time: new Date(s.at).toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit' }), n: s.count })
+      : t('خطأ في المزامنة: {error}', { error: s.error });
   });
 }
 
@@ -1183,6 +1229,11 @@ async function init() {
   wire();
   try {
     state.settings = await api('getSettings');
+    const lang = state.settings.language === 'en' ? 'en' : 'ar';
+    if (lang !== cachedLang) {
+      try { localStorage.setItem('lang', lang); } catch {}
+      return reloadWindow();
+    }
     applyTheme();
     applyBranding();
     state.parsedAreas = A.parseAreas(await api('listAreas'));

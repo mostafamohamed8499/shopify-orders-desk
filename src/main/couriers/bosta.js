@@ -9,6 +9,7 @@
  * Responses are { success, message, errorCode?, data }.
  */
 'use strict';
+const { t } = require('../../shared/i18n');
 
 const BASE_URL = 'https://app.bosta.co/api/v2';
 const EGYPT_COUNTRY_ID = '60e4482c7cb7d4bc4849c4d5';
@@ -16,9 +17,9 @@ const DELIVER = 10;
 const MAX_COD = 30000;
 
 async function call(apiKey, method, path, body, { timeoutMs = 30000, fetchImpl = fetch } = {}) {
-  if (!apiKey) throw new Error('حط الـ API key بتاع بوسطة في الإعدادات');
+  if (!apiKey) throw new Error(t('حط الـ API key بتاع بوسطة في الإعدادات'));
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let res;
   try {
     res = await fetchImpl(BASE_URL + path, {
@@ -28,18 +29,18 @@ async function call(apiKey, method, path, body, { timeoutMs = 30000, fetchImpl =
       signal: ctrl.signal,
     });
   } catch (e) {
-    const err = new Error(`بوسطة مش بترد (${e.name === 'AbortError' ? 'انتهى الوقت' : e.message})`);
+    const err = new Error(t('بوسطة مش بترد ({reason})', { reason: e.name === 'AbortError' ? t('انتهى الوقت') : e.message }));
     err.noResponse = true;
     throw err;
   } finally {
-    clearTimeout(t);
+    clearTimeout(timer);
   }
   let json = null;
   try { json = await res.json(); } catch { json = null; }
-  if (res.status === 401 || (json && Number(json.errorCode) === 1007)) throw new Error('بوسطة رفضت الـ API key — اتأكد منه');
-  if (res.status === 403 || (json && Number(json.errorCode) === 1008)) throw new Error('الـ API key ده مالوش صلاحية للعملية دي في بوسطة (محتاج Read/Write)');
+  if (res.status === 401 || (json && Number(json.errorCode) === 1007)) throw new Error(t('بوسطة رفضت الـ API key — اتأكد منه'));
+  if (res.status === 403 || (json && Number(json.errorCode) === 1008)) throw new Error(t('الـ API key ده مالوش صلاحية للعملية دي في بوسطة (محتاج Read/Write)'));
   if (!res.ok || !json || json.success === false) {
-    throw new Error(`بوسطة: ${(json && json.message) || 'HTTP ' + res.status}`);
+    throw new Error(t('بوسطة: {msg}', { msg: (json && json.message) || 'HTTP ' + res.status }));
   }
   return json.data;
 }
@@ -59,7 +60,7 @@ module.exports = {
   async test({ apiKey }, opts) {
     const data = await call(apiKey, 'GET', '/pickup-locations', null, opts);
     const list = (data && data.list) || [];
-    return { message: `متصل ببوسطة ✓ — ${list.length} عنوان استلام` };
+    return { message: t('متصل ببوسطة ✓ — {n} عنوان استلام', { n: list.length }) };
   },
 
   /** Bosta's districts as "( city ) zone - district", each with what a delivery needs. */
@@ -86,11 +87,11 @@ module.exports = {
    * Never retried: if Bosta doesn't answer, the delivery may still exist on their side.
    */
   async createShipment(cfg, s, opts) {
-    if (!s.area || !s.area.districtId) throw new Error('اختار منطقة بوسطة للأوردر');
-    if (!(s.cod >= 0) || s.cod > MAX_COD) throw new Error(`بوسطة بتحصّل لحد ${MAX_COD} جنيه بس`);
+    if (!s.area || !s.area.districtId) throw new Error(t('اختار منطقة بوسطة للأوردر'));
+    if (!(s.cod >= 0) || s.cod > MAX_COD) throw new Error(t('بوسطة بتحصّل لحد {max} جنيه بس', { max: MAX_COD }));
     let firstLine = String(s.firstLine || '').trim();
     if (firstLine.length <= 5) firstLine = [firstLine, s.secondLine].filter(Boolean).join(' - ');
-    if (firstLine.length <= 5) throw new Error('العنوان قصير — بوسطة محتاجة عنوان أطول من 5 حروف');
+    if (firstLine.length <= 5) throw new Error(t('العنوان قصير — بوسطة محتاجة عنوان أطول من 5 حروف'));
     const body = {
       type: DELIVER,
       cod: Math.round(s.cod * 100) / 100,
@@ -110,10 +111,10 @@ module.exports = {
     try {
       data = await call(cfg.apiKey, 'POST', '/deliveries?apiVersion=1', body, { timeoutMs: 45000, ...opts });
     } catch (e) {
-      if (e.noResponse) e.message += ' — ممكن تكون الشحنة اتعملت؛ راجع لوحة بوسطة قبل ما تبعت الأوردر تاني';
+      if (e.noResponse) e.message += t(' — ممكن تكون الشحنة اتعملت؛ راجع لوحة بوسطة قبل ما تبعت الأوردر تاني');
       throw e;
     }
-    if (!data || data.trackingNumber == null) throw new Error('بوسطة قبلت الشحنة بس مارجعتش رقم تتبع — راجع لوحة بوسطة');
+    if (!data || data.trackingNumber == null) throw new Error(t('بوسطة قبلت الشحنة بس مارجعتش رقم تتبع — راجع لوحة بوسطة'));
     return { trackingNumber: String(data.trackingNumber), id: data._id || '' };
   },
 };

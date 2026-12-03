@@ -1,6 +1,6 @@
 # Shopify Orders Desk
 
-A desktop app (macOS and Windows) for running a Shopify store's orders day to day, built for stores that confirm orders on WhatsApp and ship cash-on-delivery through a local courier. The interface is in Arabic (right-to-left). [العربية ↓](#بالعربي)
+A desktop app (macOS and Windows) for running a Shopify store's orders day to day, built for stores that confirm orders on WhatsApp and ship cash-on-delivery through a local courier. The interface is in Arabic or English. [العربية ↓](#بالعربي)
 
 ![Orders Desk icon](assets/icon.png)
 
@@ -17,6 +17,7 @@ A desktop app (macOS and Windows) for running a Shopify store's orders day to da
   - **Excel sheet.** If your courier has no API, upload the courier's empty upload sheet. The app reads its columns and any dropdown lists (for example the courier's area list), guesses which order field goes in each column (you can change it), and fills a copy of the sheet in the courier's exact format. Without a template it exports a plain sheet.
 - **Area matching.** When the courier has an area list (from the API or from the sheet's dropdown), the app guesses each order's area from its address, and you can correct it.
 - **Your brand.** Upload your logo and choose the app color and light, dark or system mode.
+- **Arabic or English.** Switch the whole interface from the sidebar or Settings; English uses a left-to-right layout. The WhatsApp message and the printed label stay as you write them.
 - **Shipping prices** per governorate (and per area, when the courier has an area list) fill in automatically on message orders.
 
 Egypt is the supported country for now: phone numbers, governorates and Bosta.
@@ -84,6 +85,10 @@ The builds are not code-signed. On macOS, right-click the app and choose **Open*
 
 Tags are only ever added, never removed.
 
+## Translations
+
+Arabic is the source text. English lives in `src/shared/strings-en.js`, keyed by the Arabic string; `npm test` fails if a string passed to `t()` has no English entry. Text the app renders without `t()` is swapped automatically when it matches an entry exactly.
+
 ## Adding a courier API
 
 Create `src/main/couriers/<name>.js` exporting `id`, `name`, `nameAr`, `needsArea`, `test(cfg)`, `areas(cfg)` and `createShipment(cfg, shipment)` (see `bosta.js`), then add it to `src/main/couriers/index.js`. Area labels written as ` ( governorate ) area` work with the area matcher out of the box.
@@ -122,6 +127,7 @@ MIT. The bundled IBM Plex Sans Arabic fonts are under the [SIL Open Font License
   - **API:** لو شركة الشحن عندها API، البرنامج بيعمل الشحنة عندهم على طول ويكتب رقم التتبع على الأوردر في Shopify. **بوسطة** مدعومة دلوقتي.
   - **شيت Excel:** لو مالهاش API، ارفع شيت الرفع الفاضي بتاع الشركة. البرنامج بيقرا الأعمدة وقايمة المناطق منه، وبيخمّن كل عمود بيتملي بإيه (وتقدر تغيّره)، وبيطلع الشيت بنفس شكل الشركة بالظبط.
 - **الشكل:** اللوجو، ولون البرنامج، وفاتح أو غامق أو زي الجهاز.
+- **عربي أو إنجليزي:** تغيّر لغة البرنامج كله من زرار في الجنب أو من الإعدادات.
 
 ### التشغيل
 

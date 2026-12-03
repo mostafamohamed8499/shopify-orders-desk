@@ -7,12 +7,13 @@
  * To add a courier, add a file next to bosta.js and list it here.
  */
 'use strict';
+const { t } = require('../../shared/i18n');
 
 const ADAPTERS = [require('./bosta')];
 
 const get = (id) => {
   const a = ADAPTERS.find((x) => x.id === id);
-  if (!a) throw new Error('شركة الشحن دي مش مدعومة بالـ API لسه');
+  if (!a) throw new Error(t('شركة الشحن دي مش مدعومة بالـ API لسه'));
   return a;
 };
 const list = () => ADAPTERS.map(({ id, name, nameAr }) => ({ id, name, nameAr }));

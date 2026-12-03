@@ -13,6 +13,7 @@
 'use strict';
 const JSZip = require('jszip');
 const { normalizeArabic } = require('../shared/areas');
+const { t } = require('../shared/i18n');
 
 const MAX_LIST = 20000;
 
@@ -92,10 +93,10 @@ async function openWorkbook(buffer) {
   try {
     zip = await JSZip.loadAsync(buffer);
   } catch {
-    throw new Error('الملف مش شيت Excel (.xlsx) سليم');
+    throw new Error(t('الملف مش شيت Excel (.xlsx) سليم'));
   }
   const wbFile = zip.file('xl/workbook.xml');
-  if (!wbFile) throw new Error('الملف مش شيت Excel (.xlsx) سليم');
+  if (!wbFile) throw new Error(t('الملف مش شيت Excel (.xlsx) سليم'));
   const workbookXml = await wbFile.async('string');
   const rels = await readRels(zip, 'xl/workbook.xml');
   const sheets = [...workbookXml.matchAll(/<sheet\b([^>]*)\/?>/g)].map((m) => {
@@ -194,7 +195,7 @@ function sqrefRanges(sqref) {
 async function readTemplate(buffer) {
   const wb = await openWorkbook(buffer);
   const sheet = wb.sheets.find((s) => s.state === 'visible') || wb.sheets[0];
-  if (!sheet) throw new Error('الشيت فاضي');
+  if (!sheet) throw new Error(t('الشيت فاضي'));
   const cells = await sheetCells(wb, sheet.path);
 
   // Header row: the first row (of the first 15) with at least two text cells.
@@ -207,7 +208,7 @@ async function readTemplate(buffer) {
     }
     if (text >= 2) headerRow = r;
   }
-  if (!headerRow) throw new Error('مش لاقي صف العناوين في الشيت (لازم يكون فيه عنوانين على الأقل في صف واحد من أول 15 صف)');
+  if (!headerRow) throw new Error(t('مش لاقي صف العناوين في الشيت (لازم يكون فيه عنوانين على الأقل في صف واحد من أول 15 صف)'));
 
   const columns = [];
   for (const [ref, v] of cells) {
@@ -314,7 +315,7 @@ function cellXml(col, row, value, style) {
  * Everything below the header row in the template is replaced.
  */
 async function writeTemplate(buffer, info, rows) {
-  if (!rows.length) throw new Error('مفيش أوردرات للتصدير');
+  if (!rows.length) throw new Error(t('مفيش أوردرات للتصدير'));
   const zip = await JSZip.loadAsync(buffer);
   let xml = await zip.file(info.sheetPath).async('string');
   const first = info.headerRow + 1;
@@ -358,16 +359,16 @@ async function writeTemplate(buffer, info, rows) {
   // Excel tables on the sheet that start at the header row.
   for (const rel of await readRels(zip, info.sheetPath)) {
     if (!/\/table$/.test(rel.type) || !rel.target || !zip.file(rel.target)) continue;
-    let t = await zip.file(rel.target).async('string');
+    let tableXml = await zip.file(rel.target).async('string');
     const fix = (ref) => {
       const [a, b] = ref.split(':');
       const s = splitRef(a);
       const e = splitRef(b || a);
       return s && e && s.row === info.headerRow ? `${s.col}${s.row}:${e.col}${lastRow}` : ref;
     };
-    t = t.replace(/(<table\b[^>]*\bref=")([^"]*)(")/, (m, a, ref, b) => a + fix(ref) + b);
-    t = t.replace(/(<autoFilter\b[^>]*\bref=")([^"]*)(")/, (m, a, ref, b) => a + fix(ref) + b);
-    zip.file(rel.target, t);
+    tableXml = tableXml.replace(/(<table\b[^>]*\bref=")([^"]*)(")/, (m, a, ref, b) => a + fix(ref) + b);
+    tableXml = tableXml.replace(/(<autoFilter\b[^>]*\bref=")([^"]*)(")/, (m, a, ref, b) => a + fix(ref) + b);
+    zip.file(rel.target, tableXml);
   }
 
   // Rows we removed may have had formulas: drop the calculation chain, Excel rebuilds it.

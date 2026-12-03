@@ -315,6 +315,51 @@ const rawOrder = (over = {}) => ({
     await assert.rejects(() => bosta.test({ apiKey: '' }), /API key/);
   });
 
+  console.log('\nLanguage');
+  const I = require('../src/shared/i18n');
+  const EN = require('../src/shared/strings-en');
+  I.setDictionary(EN, EN.HTML);
+  const codeKeys = () => {
+    const keys = new Set();
+    for (const f of ['main.js', 'renderer/app.js', 'src/main/shopify.js', 'src/main/settings.js', 'src/main/xlsxTemplate.js', 'src/main/couriers/bosta.js', 'src/main/couriers/index.js']) {
+      const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+      for (const m of src.matchAll(/\bt\(\s*'((?:[^'\\]|\\.)*)'/g)) keys.add(m[1]);
+      for (const m of src.matchAll(/\bt\([^'()]*\? '([^']*)' : '([^']*)'/g)) { keys.add(m[1]); keys.add(m[2]); }
+    }
+    return [...keys].filter((k) => /[؀-ۿ]/.test(k));
+  };
+  await test('every t() string has an English entry', () => {
+    const norm = new Set(Object.keys(EN).map(I.norm));
+    const missing = codeKeys().filter((k) => !norm.has(I.norm(k)));
+    assert.deepStrictEqual(missing, []);
+  });
+  await test('English entries keep the same {placeholders}', () => {
+    const ph = (s) => [...String(s).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
+    const bad = Object.entries(EN).filter(([k, v]) => typeof v === 'string' && ph(k) !== ph(v)).map(([k]) => k);
+    assert.deepStrictEqual(bad, []);
+  });
+  await test('t(): Arabic by default, English when switched, placeholders filled in both', () => {
+    I.setLang('ar');
+    assert.strictEqual(I.t('اتعمل الأوردر {name} ✓', { name: '#1' }), 'اتعمل الأوردر #1 ✓');
+    I.setLang('en');
+    assert.strictEqual(I.t('اتعمل الأوردر {name} ✓', { name: '#1' }), 'Order #1 created ✓');
+    assert.strictEqual(I.t('نص مش مترجم'), 'نص مش مترجم', 'unknown text falls back to Arabic');
+    assert.strictEqual(I.t('  الأوردرات \n'), 'Orders', 'whitespace does not matter');
+  });
+  await test('main-process errors come out in the chosen language', async () => {
+    I.setLang('en');
+    await assert.rejects(() => bosta.test({ apiKey: '' }), /Add your Bosta API key in Settings/);
+    await assert.rejects(() => X.readTemplate(Buffer.from('x')), /not a valid Excel/);
+    I.setLang('ar');
+    await assert.rejects(() => bosta.test({ apiKey: '' }), /API key بتاع بوسطة/);
+  });
+  await test('customer-facing text stays Arabic in English mode', () => {
+    I.setLang('en');
+    assert.ok(O.whatsappMessage(o, { storeName: 'S' }).startsWith('أهلاً'));
+    assert.ok(O.labelsDocument([o], { storeName: 'S' }, 'x').includes('بوليصة شحن'));
+    I.setLang('ar');
+  });
+
   await test('no store-specific data in the code', () => {
     const files = ['main.js', 'preload.js', 'renderer/app.js', 'renderer/index.html', 'src/main/settings.js', 'src/shared/orders.js'];
     const src = files.map((f) => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n');
@@ -447,6 +492,12 @@ const rawOrder = (over = {}) => ({
     createErrors = [{ field: ['paymentTerms'], message: 'Access denied' }];
     await assert.rejects(() => c.createMessageOrder({ lineItems: [] }), /Access denied/);
     assert.deepStrictEqual(ops, ['create', 'complete', 'create']);
+  });
+
+  await test('message order: a store without "Due on fulfillment" gets a clear error', async () => {
+    mockFetch((url) => (url.endsWith('access_token') ? [200, { access_token: 't', expires_in: 86399 }] : [200, { data: { paymentTermsTemplates: [{ id: 'T1', paymentTermsType: 'NET' }] } }]));
+    const c = new ShopifyClient(() => cfg);
+    await assert.rejects(() => c.createMessageOrder({ lineItems: [] }), /Due on fulfillment/);
   });
 
   await test('tags are only added (tagsAdd), never removed', () => {
