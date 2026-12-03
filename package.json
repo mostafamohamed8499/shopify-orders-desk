@@ -1,7 +1,7 @@
 {
   "name": "shopify-orders-desk",
   "productName": "Orders Desk",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Desktop orders desk for Shopify stores: order pipeline, WhatsApp confirmations, shipping labels, and courier export (Excel template or API).",
   "main": "main.js",
   "author": "Orders Desk contributors",
